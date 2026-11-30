@@ -12,7 +12,7 @@ mod errors;
 mod lockfile;
 mod project_compiler;
 mod snapshot;
-mod span_utils;
+pub mod span_utils;
 mod test;
 pub mod testing;
 

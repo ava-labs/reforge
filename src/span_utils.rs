@@ -33,12 +33,16 @@ pub type OriginalOffset = Offset<Original>;
 pub type ExpandedOffset = Offset<Expanded>;
 
 impl<T: OffsetType> Offset<T> {
+    /// Creates an offset from a raw byte count.
     #[inline]
+    #[must_use]
     pub const fn new(offset: usize) -> Self {
         Self { value: offset, _ty: PhantomData }
     }
 
+    /// Returns the raw byte count.
     #[inline]
+    #[must_use]
     pub const fn get(self) -> usize {
         self.value
     }
@@ -59,7 +63,9 @@ impl OriginalOffset {
     /// Converts a Solar [`BytePos`](BytePos) into an `OriginalOffset` relative
     /// to the given source file's start position.
     ///
-    /// Returns an error if the position precedes the file's start (malformed Solar span) or the
+    /// # Errors
+    ///
+    /// Fails if the position precedes the file's start (malformed Solar span) or the
     /// resulting value overflows `usize`.
     pub fn from_solar_pos(file: &SourceFile, pos: BytePos) -> eyre::Result<Self> {
         usize::try_from(file.relative_position(pos).0)
@@ -73,7 +79,9 @@ impl OriginalOffset {
     /// including the closing `}`. `span.hi() - 1` is therefore the position of the `}` itself —
     /// inserting text at this offset places it just before the closing brace.
     ///
-    /// Returns an error if the span is malformed (zero-length or `hi()` overflows `usize`).
+    /// # Errors
+    ///
+    /// Fails if the span is malformed (zero-length or `hi()` overflows `usize`).
     pub fn end_of_contract(file: &SourceFile, contract: &Contract<'_>) -> eyre::Result<Self> {
         Self::from_solar_pos(file, contract.span.hi())?
             .checked_sub_isize(1)
@@ -82,14 +90,18 @@ impl OriginalOffset {
 
     /// Returns the byte offset of the start of a contract or library definition (i.e. `span.lo()`).
     ///
-    /// Returns an error if the span's start position overflows `usize`.
+    /// # Errors
+    ///
+    /// Fails if the span's start position overflows `usize`.
     pub fn contract_offset(file: &SourceFile, contract: &Contract<'_>) -> eyre::Result<Self> {
         Self::from_solar_pos(file, contract.span.lo())
     }
 
     /// Returns the byte offset of the start of a function definition (i.e. `span.lo()`).
     ///
-    /// Returns an error if the span's start position overflows `usize`.
+    /// # Errors
+    ///
+    /// Fails if the span's start position overflows `usize`.
     pub fn func_offset(file: &SourceFile, func: &Function<'_>) -> eyre::Result<Self> {
         Self::from_solar_pos(file, func.span.lo())
     }
@@ -266,7 +278,9 @@ impl OffsetAdjustment {
     /// accounting for all length-changing edits recorded by previous macro rules. This is done
     /// by summing all offset deltas affecting the source code prior to the input `original_offset`.
     ///
-    /// Returns an error if the accumulated delta overflows `isize`, or if the final adjusted
+    /// # Errors
+    ///
+    /// Fails if the accumulated delta overflows `isize`, or if the final adjusted
     /// offset is negative or exceeds `usize::MAX`.
     pub fn adjusted_offset(
         &self,
@@ -355,7 +369,9 @@ impl OffsetAdjustment {
     /// an adjustment's expanded position strictly precedes the query, which correctly handles
     /// out-of-order insertions (a later-recorded adjustment with a lower `original_offset`).
     ///
-    /// Returns an error if any byte-offset arithmetic overflows. See
+    /// # Errors
+    ///
+    /// Fails if any byte-offset arithmetic overflows. See
     /// [`adjusted_offset`](Self::adjusted_offset).
     pub fn find_macro_adjustment_by_offset(
         &self,
@@ -386,7 +402,9 @@ impl OffsetAdjustment {
     /// span (use [`find_macro_adjustment_by_offset`](Self::find_macro_adjustment_by_offset)
     /// to check first).
     ///
-    /// Returns an error if any byte-offset arithmetic overflows. See
+    /// # Errors
+    ///
+    /// Fails if any byte-offset arithmetic overflows. See
     /// [`adjusted_offset`](Self::adjusted_offset).
     pub fn get_original_offset(
         &self,
