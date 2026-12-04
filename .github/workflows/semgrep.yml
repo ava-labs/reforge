@@ -28,7 +28,7 @@ jobs:
       - run: semgrep scan --config auto --sarif-output semgrep.sarif
 
       - name: Upload SARIF file for GitHub Advanced Security Dashboard
-        uses: github/codeql-action/upload-sarif@776237d428f23fefc3d9e0fe1962921cbcd53e17
+        uses: github/codeql-action/upload-sarif@7bac640ac6f64ac363059485c29a32930e1abf66
         with:
           sarif_file: semgrep.sarif
         if: always()
