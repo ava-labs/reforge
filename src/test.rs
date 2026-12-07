@@ -52,7 +52,7 @@ use foundry_compilers::{
     artifacts::{Sources, output_selection::OutputSelection},
     compilers::{
         Language,
-        multi::{MultiCompiler, MultiCompilerLanguage},
+        multi::{MultiCompiler, MultiCompilerError, MultiCompilerLanguage},
     },
     utils::source_files_iter,
 };
@@ -72,6 +72,7 @@ use yansi::Paint;
 
 use crate::{
     PreprocessedOutput,
+    errors::correct_fmt_msg,
     project_compiler::ProjectCompiler,
     test::{
         filter::{ProjectPathsAwareFilter, merge_filter_with_config},
@@ -287,6 +288,7 @@ impl TestArgs {
         &self,
         config: &Config,
         test_filter: &ProjectPathsAwareFilter,
+        macros: &crate::MacroRules,
     ) -> eyre::Result<BTreeSet<PathBuf>> {
         if test_filter.is_empty() {
             return Ok(source_files_iter(&config.src, MultiCompilerLanguage::FILE_EXTENSIONS)
@@ -298,7 +300,21 @@ impl TestArgs {
         project.update_output_selection(|selection| {
             *selection = OutputSelection::common_output_selection(["abi".to_string()]);
         });
-        let output = project.compile()?;
+        // Compile through the same preprocessor as the real compile so macro-generated symbols
+        // resolve; a plain `project.compile()` would see the unexpanded sources.
+        let mut output = foundry_compilers::project::ProjectCompiler::new(&project)?
+            .with_preprocessor(macros.clone())
+            .compile()?;
+        // Remap error locations from expanded back to original source, as the real compile does.
+        // This must happen before the preprocessed state is cleared, since it reads from it.
+        for error in &mut output.output_mut().errors {
+            if let MultiCompilerError::Solc(e) = error {
+                correct_fmt_msg(macros, e, &project.paths.root)?;
+            }
+        }
+        // The real compile repopulates this; drop the ABI-only pre-pass results so they can't
+        // leak into it (e.g. entries for solc versions the final compile doesn't use).
+        BTreeMap::clear(&mut macros.preprocessed.lock().unwrap());
         if output.has_compiler_errors() {
             foundry_common::sh_println!("{output}")?;
             eyre::bail!("Compilation failed");
@@ -373,7 +389,10 @@ pub(crate) async fn compile_and_run(
     let project = config.project()?;
     let filter = test_args.filter(&config)?;
 
-    let files = test_args.get_sources_to_compile(&config, &filter)?.into_iter().collect::<Vec<_>>();
+    let files = test_args
+        .get_sources_to_compile(&config, &filter, &macros)?
+        .into_iter()
+        .collect::<Vec<_>>();
 
     let compiler = ProjectCompiler::new(project.root().to_path_buf()).files(files);
 
@@ -911,5 +930,95 @@ fn min_verbosity(kind: TraceKind, failed: bool) -> u8 {
         (TraceKind::Setup, false) => 5,
         (TraceKind::Execution, false) | (TraceKind::Setup, true) => 4,
         (TraceKind::Deployment, _) => u8::MAX,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use clap::Parser;
+    use foundry_compilers::error::Result as SolcResult;
+    use solar::sema::Gcx;
+
+    use super::TestArgs;
+    use crate::{MacroRules, PreprocessingData, span_utils::OriginalOffset};
+
+    const LIB_SOURCE: &str = r"
+pragma solidity ^0.8.30;
+library Lib {
+    function get() internal pure returns (uint256) { return generated(); }
+}
+";
+
+    const MATCHING_TEST: &str = r#"
+pragma solidity ^0.8.30;
+import "../src/Lib.sol";
+contract MatchingTest {
+    function testGet() public pure { Lib.get(); }
+}
+"#;
+
+    const OTHER_TEST: &str = r#"
+pragma solidity ^0.8.30;
+import "../src/Lib.sol";
+contract OtherTest {
+    function testOther() public pure { Lib.get(); }
+}
+"#;
+
+    /// Inserts the `generated()` function that `LIB_SOURCE` calls but never declares.
+    fn insert_generated(_: &Gcx, data: &mut PreprocessingData<'_>) -> SolcResult<()> {
+        let found = data.input.iter().find_map(|(path, source)| {
+            let content = source.content.as_str();
+            let start = content.find("library Lib {")?;
+            Some((path.clone(), start.checked_add("library Lib {".len())?))
+        });
+        let Some((path, offset)) = found else { return Ok(()) };
+        data.entry(
+            &path,
+            "\n    function generated() internal pure returns (uint256) { return 42; }\n",
+        )
+        .expect("entry")
+        .with("insert_generated", None)
+        .insert(OriginalOffset::new(offset))
+        .expect("insert");
+        Ok(())
+    }
+
+    /// Regression test for #99: filtering tests ran a pre-pass compile without the macro
+    /// preprocessor, so sources that depend on macro-generated symbols failed to compile.
+    #[test]
+    fn filtered_source_discovery_expands_macros() {
+        let dir = tempfile::tempdir().unwrap();
+        // Canonicalize so `src` matches the canonical artifact paths (macOS `/var` is a symlink).
+        let root = dir.path().canonicalize().unwrap();
+        for (path, content) in [
+            ("src/Lib.sol", LIB_SOURCE),
+            ("test/Matching.t.sol", MATCHING_TEST),
+            ("test/Other.t.sol", OTHER_TEST),
+        ] {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, content).unwrap();
+        }
+
+        // `src` and `test` are relative and would resolve against the cwd, so make them absolute.
+        let mut config = foundry_config::Config::load_with_root(&root).unwrap();
+        config.src = root.join("src");
+        config.test = root.join("test");
+        let args = TestArgs::parse_from(["test", "--match-contract", "MatchingTest"]);
+        let filter = args.filter(&config).unwrap();
+
+        let mut macros = MacroRules::default();
+        macros.rules.push(insert_generated);
+
+        let files = args.get_sources_to_compile(&config, &filter, &macros).unwrap();
+        let names: Vec<_> =
+            files.iter().filter_map(|f| f.file_name()?.to_str().map(str::to_owned)).collect();
+
+        assert!(names.contains(&"Lib.sol".to_owned()), "missing source: {names:?}");
+        assert!(names.contains(&"Matching.t.sol".to_owned()), "missing match: {names:?}");
+        assert!(!names.contains(&"Other.t.sol".to_owned()), "filter not applied: {names:?}");
     }
 }
