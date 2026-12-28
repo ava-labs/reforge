@@ -14,7 +14,6 @@ use std::{
     time::Duration,
 };
 
-use chrono::Utc;
 use comfy_table::{Cell, Color, Row, Table, presets::ASCII_MARKDOWN};
 use forge::{
     MultiContractRunner,
@@ -26,7 +25,7 @@ use foundry_common::{TestFunctionExt, fs, shell};
 use foundry_compilers::artifacts::Sources;
 use foundry_config::Config;
 use itertools::Itertools;
-use quick_junit::{NonSuccessKind, Report, TestCase, TestCaseStatus, TestSuite};
+use quick_junit::{NonSuccessKind, Report, Rfc3339Timestamp, TestCase, TestCaseStatus, TestSuite};
 use regex::Regex;
 use solar::{interface::Session, sema::Compiler};
 
@@ -352,7 +351,7 @@ pub fn persist_run_failures(config: &Config, outcome: &TestOutcome) {
 pub fn junit_xml_report(results: &BTreeMap<String, SuiteResult>, verbosity: u8) -> Report {
     let total_duration: Duration = results.values().map(|suite| suite.duration).sum();
     let mut junit_report = Report::new("Test run");
-    junit_report.set_timestamp(Utc::now());
+    junit_report.set_timestamp(Rfc3339Timestamp::now_utc());
     for (suite_name, suite_result) in results {
         let mut test_suite = TestSuite::new(suite_name);
         test_suite.set_time(suite_result.duration);
