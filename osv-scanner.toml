@@ -30,6 +30,10 @@ id = "RUSTSEC-2026-0184"
 reason = "git2: libgit2 CVE; locked by vergen-git2 in foundry-common which is a build dep only (embeds git metadata at compile time)"
 
 [[IgnoredVulns]]
+id = "RUSTSEC-2026-0706"
+reason = "git2: unsound DiffBinaryFile::data() on binary diffs; locked by vergen-git2 in foundry-common which is a build dep only, and reforge never calls git2 diff APIs; fix requires git2 0.22"
+
+[[IgnoredVulns]]
 id = "GHSA-h395-gr6q-cpjc"
 reason = "jsonwebtoken: JWT algorithm confusion; locked by alloy-rpc-types-engine ^9.3.0; reforge does not call Engine API authentication paths"
 
